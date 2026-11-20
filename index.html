@@ -535,8 +535,8 @@ const SEED={"rows":[{"k":"prihodi_grupe","l":"PRIHODI GRUPE","s":"prihod"},{"k":
 
 /* Oznaka verzije — podiže se pri svakoj objavi, da se na prvi pogled vidi je li
    u pregledniku nova datoteka. Prikazuje se pod nazivom tvrtke i u Postavkama. */
-const VER   = '1.1.0';
-const VERD  = '10.11.2026.';
+const VER   = '1.1.1';
+const VERD  = '20.11.2026.';
 
 const KEY   = 'dysrdg_v1';       // osnovni ključ; ostale godine: KEY_<godina>
 let   DKEY  = KEY;               // ključ aktivne godine
@@ -1251,6 +1251,12 @@ function parseStatement(lines, opt){
   // 3. grupiraj u transakcije — nova transakcija počinje linijom s datumom
   const raw=[];
   let cur=null;
+  /* Kod PBZ-a svaki nalog počinje rednim brojem i IBAN-om, a naziv platitelja i
+     poziv na broj stoje u retcima IZNAD iznosa. Bez ovoga opis ostane samo ono
+     što je u retku s iznosom (npr. „SPINUTSKA 67"), pa se uplata ne može povezati
+     s otvorenim računom. */
+  const RE_BLOK = /^\s*\d{1,3}\.\s+(?=.*(?:\bHR\d{2}[\s\d]{10,}|\b\d{8,}))/;
+  let cek=[];                      // retci bloka koji čekaju redak s iznosom
   for(let i=0;i<L.length;i++){
     const l=L[i];
     const dm = l.t.match(RE_DATE);
@@ -1258,15 +1264,25 @@ function parseStatement(lines, opt){
     const isHdr = /^(datum|opis|duguje|potraz|potraž|stanje|iznos|valuta|str\.?\s*\d|izvod\s*br|broj\s*izvoda|ukupno|saldo|promet|novo\s+stanje|prethodno|preneseno|po[cč]etno|prijenos\s+sa|strana\s*\d|list\s*\d)\b/i.test(l.t)
                  || /^(privredna banka|erste|zagreba[cč]ka banka|otp banka|raiffeisen|addiko|hpb)\b/i.test(l.t)
                  || /\biban\b/i.test(l.t) && !amts.length;
+    if(RE_BLOK.test(l.t) && !amts.length){
+      if(cur){ raw.push(cur); cur=null; }
+      cek=[l.t];
+      continue;
+    }
+    const pred = cek.length ? cek.join(' ')+' ' : '';
     if(dm && amts.length && !isHdr){
       if(cur) raw.push(cur);
-      cur={date:dm[0], txt:l.t, amts:amts, extra:[]};
+      cur={date:dm[0], txt:pred+l.t, amts:amts, extra:[]};
+      cek=[];
     } else if(cur && !isHdr && !dm){
       cur.txt += ' ' + l.t;
       if(amts.length) cur.amts = cur.amts.concat(amts);
     } else if(dm && !amts.length && !isHdr){
       if(cur) raw.push(cur);
-      cur={date:dm[0], txt:l.t, amts:[], extra:[]};
+      cur={date:dm[0], txt:pred+l.t, amts:[], extra:[]};
+      cek=[];
+    } else if(!cur && !isHdr && !dm && !amts.length && cek.length && cek.length<6){
+      cek.push(l.t);               // naziv platitelja i poziv na broj iznad iznosa
     }
   }
   if(cur) raw.push(cur);
@@ -1478,6 +1494,15 @@ function rnOf(s){
 }
 
 /**
+ * Značajni dijelovi broja računa — bez godine i jednoznamenkastih rednih brojeva.
+ * „113-1-1" → ["113"] · „1-113-2026" → ["113"] · „240142-BIL1-011" → ["240142","BIL1","011"]
+ * Služi za prepoznavanje istog računa kad banka okrene redoslijed u pozivu na broj.
+ */
+function rnParts(rn){
+  return String(rn||'').split('-').filter(p=>p.length>=2 && !/^(19|20)\d{2}$/.test(p));
+}
+
+/**
  * Svi brojevi računa navedeni u jednom opisu. Uz obične zapise podnosi i kraticu
  * kojom banka spaja više računa u jedan nalog: „pl rč 101/111-1-1" znači račune
  * 101-1-1 i 111-1-1, a ne jedan račun „101-111-1-1".
@@ -1539,10 +1564,17 @@ function findOpenMatch(it, claimed){
         const tr = rnOf(t.o);
         let sc = 0;
         if(rn && tr){
-          /* oba zapisa navode broj računa — ako se ne radi o istom, ovo nije taj račun,
-             makar se partner i iznos poklapali */
-          if(rn.split('-')[0] !== tr.split('-')[0]) continue;
-          sc = (rn===tr) ? 3 : 2.5;
+          /* Oba zapisa navode broj računa — ako se ne radi o istom računu, ovo nije taj
+             račun, makar se partner i iznos poklapali. Ali banka u pozivu na broj zna
+             okrenuti redoslijed: za naš račun „113-1-1" na izvodu piše „1-113-2026".
+             Zato se ne uspoređuje samo prvi dio, nego i značajni dijelovi broja. */
+          const isti  = rn===tr;
+          const a0=rn.split('-')[0], b0=tr.split('-')[0];
+          const prvi  = a0===b0;
+          const pb    = rnParts(tr);
+          const dijele= rnParts(rn).some(x=>pb.indexOf(x)>-1 && (x===a0 || x===b0));
+          if(!isti && !prvi && !dijele) continue;
+          sc = isti ? 3 : (prvi ? 2.5 : 2.3);
         }
         else if(sharedWord(norm(t.o), nd)) sc = 2;  // isti partner, bez broja računa
         /* ručno unesen račun često nosi samo broj („RN:606998/7/1/2026"), a izvod samo
