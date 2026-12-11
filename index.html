@@ -236,6 +236,12 @@ input.n,td input{font-family:var(--mono);text-align:right;font-variant-numeric:t
 .chart .bar{transition:opacity .12s}
 .chart .seg{transition:opacity .12s}
 .chart .seg:hover{opacity:.82}
+.chart.dn .trk{stroke:var(--surf-3)}
+.chart.dn .sjaj{opacity:.42;pointer-events:none}
+html[data-theme="dark"] .chart.dn .sjaj{opacity:.5}
+.chart.dn .seg{cursor:default}
+.chart.dn .obr{stroke:var(--surf);pointer-events:none}
+html[data-theme="dark"] .chart.dn .obr{stroke:#14213a}
 .chart .bar{transition:opacity .12s}
 .chart .bar:hover{opacity:.78}
 .chart .hit{fill:transparent;cursor:crosshair}
@@ -802,6 +808,9 @@ html[data-theme="dark"] .fold{border-color:rgba(255,255,255,.08)}
 #view.v-in .chart .ln{stroke-dasharray:1;animation:lnDraw 1.25s var(--ease) both;animation-delay:.25s}
 #view.v-in .chart .ar,#view.v-in .chart .mk{animation:fadeIn .7s ease both;animation-delay:.75s}
 #view.v-in .chart .seg{animation:fadeIn .7s ease both;animation-delay:calc(var(--i,0) * 60ms + 200ms)}
+#view.v-in .chart.dn .sjaj{animation:sjajIn .9s ease both;animation-delay:calc(var(--i,0) * 60ms + 320ms)}
+#view.v-in .chart.dn .obr{animation:fadeIn .7s ease both;animation-delay:calc(var(--i,0) * 60ms + 200ms)}
+@keyframes sjajIn{from{opacity:0}}
 #view.v-in .hb-f{animation:barX .9s var(--ease) both;animation-delay:calc(var(--i,0) * 45ms + 200ms)}
 .grid > .kpi:nth-child(2){--i:1}.grid > .kpi:nth-child(3){--i:2}.grid > .kpi:nth-child(4){--i:3}
 .grid > .kpi:nth-child(5){--i:4}.grid > .kpi:nth-child(6){--i:5}
@@ -939,7 +948,7 @@ const SEED={"rows":[{"k":"prihodi_grupe","l":"PRIHODI GRUPE","s":"prihod"},{"k":
 
 /* Oznaka verzije — podiže se pri svakoj objavi, da se na prvi pogled vidi je li
    u pregledniku nova datoteka. Prikazuje se pod nazivom tvrtke i u Postavkama. */
-const VER   = '1.3.0';
+const VER   = '1.3.1';
 const VERD  = '11.12.2026.';
 
 const KEY   = 'dysrdg_v1';       // osnovni ključ; ostale godine: KEY_<godina>
@@ -3322,28 +3331,39 @@ function donut(items,size){
   const S=size||248, R=S/2, cx=R, cy=R;
   const tot=items.reduce((s,i)=>s+i.v,0);
   if(!tot) return '<div class="empty">'+IC.chart+'<div class="empty-t">Nema podataka</div></div>';
-  const th=Math.round(S*0.115);          // debljina prstena
-  const rad=R-th/2-2;                    // polumjer sredine linije
-  const GAP=items.length>1?3/rad:0;      // oko 3 px razmaka između segmenata
+  const th=Math.round(S*0.16);           // debeli prsten
+  const rad=R-th/2-8;                    // 8 px mjesta za sjaj oko prstena
   const C=2*Math.PI*rad;
+  const jedan=items.length<2;
+  const GAP=jedan?0:5;                   // px razmaka između zaobljenih krajeva
   let a=-Math.PI/2;
-  const g=['<svg class="chart" viewBox="0 0 '+S+' '+S+'" style="height:'+S+'px;width:'+S+'px;margin:0 auto;display:block;overflow:visible">'];
+  const sjaj=[], seg=[];
   items.forEach((it,ix)=>{
-    const frac=it.v/tot;
-    let sweep=frac*Math.PI*2-GAP;
-    if(sweep<0.02) sweep=Math.max(0.02, frac*Math.PI*2*0.85);
-    const len=sweep*rad;
+    const frac=it.v/tot, luk=frac*C;
+    /* zaobljeni kraj strši pola debljine sa svake strane, pa se crta toliko kraće;
+       vrlo mali udjel ostaje točka — crta se zadnja pa leži preko susjeda */
+    const len=jedan ? C : Math.max(0.01, luk-GAP-th);
+    const poc=a+(luk-len)/2/rad;
+    const geo=' cx="'+cx+'" cy="'+cy+'" r="'+rad.toFixed(2)+'" fill="none" stroke="'+it.c+'" stroke-width="'+th+'"'
+      +' stroke-linecap="'+(jedan?'butt':'round')+'"'
+      +' stroke-dasharray="'+len.toFixed(2)+' '+(C-len).toFixed(2)+'"'
+      +' transform="rotate('+(poc*180/Math.PI).toFixed(2)+' '+cx+' '+cy+')"';
     const tip='<div class="tt">'+esc(it.n)+'</div>'
       +tipRow(it.c,'Iznos',nf2(it.v)+' EUR')+tipRow('','Udjel',pc(frac*100)+' %');
-    g.push('<circle class="seg" style="--i:'+ix+'" cx="'+cx+'" cy="'+cy+'" r="'+rad.toFixed(2)+'" fill="none"'
-      +' stroke="'+it.c+'" stroke-width="'+th+'" stroke-linecap="butt"'
-      +' stroke-dasharray="'+len.toFixed(2)+' '+(C-len).toFixed(2)+'"'
-      +' transform="rotate('+((a+GAP/2)*180/Math.PI).toFixed(2)+' '+cx+' '+cy+')"'
-      +' data-tip="'+esc(tip).replace(/"/g,'&quot;')+'"/>');
+    sjaj.push('<circle class="sjaj" style="--i:'+ix+'"'+geo+' filter="url(#dnSjaj)"/>');
+    /* točka koja prelazi preko susjeda dobiva tanak obrub u boji kartice da se vidi gdje počinje */
+    if(!jedan && luk<th+GAP) seg.push('<circle class="obr" style="--i:'+ix+'"'+geo.replace('stroke="'+it.c+'"','').replace('stroke-width="'+th+'"','stroke-width="'+(th+5)+'"')+'/>');
+    seg.push('<circle class="seg" style="--i:'+ix+'"'+geo+' data-tip="'+esc(tip).replace(/"/g,'&quot;')+'"/>');
     a+=frac*Math.PI*2;
   });
-  g.push('<text x="'+cx+'" y="'+(cy-5)+'" text-anchor="middle" style="font-size:10.5px;letter-spacing:1.1px;fill:var(--tx-3);font-weight:600">UKUPNO</text>');
-  g.push('<text x="'+cx+'" y="'+(cy+17)+'" text-anchor="middle" style="font-size:19px;font-weight:750;fill:var(--tx);letter-spacing:-.5px">'+nfk(tot)+' €</text>');
+  const iznos=nf2(tot)+' EUR';
+  const fs=iznos.length<=12?18.5:iznos.length<=14?17:iznos.length<=16?15.5:14;
+  const g=['<svg class="chart dn" viewBox="0 0 '+S+' '+S+'" style="height:'+S+'px;width:'+S+'px;margin:0 auto;display:block;overflow:visible">'
+    +'<defs><filter id="dnSjaj" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5.5"/></filter></defs>'
+    +'<circle class="trk" cx="'+cx+'" cy="'+cy+'" r="'+rad.toFixed(2)+'" fill="none" stroke-width="'+th+'"/>'
+    + sjaj.join('') + seg.join('')];
+  g.push('<text x="'+cx+'" y="'+(cy-7)+'" text-anchor="middle" style="font-size:10.5px;letter-spacing:1.3px;fill:var(--tx-3);font-weight:700">UKUPNO</text>');
+  g.push('<text x="'+cx+'" y="'+(cy+15)+'" text-anchor="middle" style="font-size:'+fs+'px;font-weight:800;fill:var(--tx);letter-spacing:-.4px">'+iznos+'</text>');
   g.push('</svg>');
   const lg='<div class="dleg">'
     + items.map(it=>'<div class="dleg-r"><i style="background:'+it.c+'"></i>'
