@@ -880,6 +880,7 @@ html[data-theme="dark"] .fold{border-color:rgba(255,255,255,.08)}
   .kpi-l{font-size:11px}
 }
 @media(max-width:340px){ .folds{grid-template-columns:1fr} }
+@media(max-width:640px){ .cat-h{flex-wrap:wrap} .cat-h>div:first-child{flex:1 1 100% !important} }
 @media print{
   body{background:#fff !important}
   .card,.kpi{-webkit-backdrop-filter:none;backdrop-filter:none;background:#fff}
@@ -938,8 +939,8 @@ const SEED={"rows":[{"k":"prihodi_grupe","l":"PRIHODI GRUPE","s":"prihod"},{"k":
 
 /* Oznaka verzije — podiže se pri svakoj objavi, da se na prvi pogled vidi je li
    u pregledniku nova datoteka. Prikazuje se pod nazivom tvrtke i u Postavkama. */
-const VER   = '1.2.0';
-const VERD  = '28.11.2026.';
+const VER   = '1.3.0';
+const VERD  = '11.12.2026.';
 
 const KEY   = 'dysrdg_v1';       // osnovni ključ; ostale godine: KEY_<godina>
 let   DKEY  = KEY;               // ključ aktivne godine
@@ -3793,18 +3794,32 @@ function viewCatFolders(){
   h.push('</div>');
   setView(h.join(''),'Transakcije',' ');
 }
+/** Stavke otvorene kategorije u odabranom razdoblju: sve i one koje prolaze
+    pretragu. Ekran, PDF, Excel i CSV čitaju isto pa se ne mogu razići. */
+function catSel(){
+  const r=D.rows.find(x=>x.k===CAT)||D.rows[0], god=CATM<0, sve=[];
+  (D.td[r.k]||[]).forEach((mo,mi)=>{ if(!god && mi!==CATM) return;
+    (mo||[]).forEach((t,i)=>sve.push({t:t,i:i,m:mi})); });
+  const q=String(CATQ||'').trim(), nq=q?norm(q):'';
+  const flt = nq ? sve.filter(x=>norm(x.t.o).indexOf(nq)>-1) : sve;
+  const z=a=>a.reduce((s,x)=>s+(Number(x.t.a)||0),0);
+  return {r:r, god:god, q:nq?q:'', sve:sve, flt:flt, tot:z(sve), totF:z(flt)};
+}
+/** „1 stavka“, „3 stavke“, „16 stavki“ */
+function stN(n){ const j=n%10, d=n%100;
+  return n+' '+(j===1&&d!==11 ? 'stavka' : (j>=2&&j<=4&&(d<12||d>14) ? 'stavke' : 'stavki')); }
+/** Pretraga pretvorena u dio naziva datoteke */
+function catQSlug(q){ return q ? '_'+norm(q).replace(/[^A-Z0-9]+/g,'-').replace(/^-|-$/g,'').toLowerCase().slice(0,30) : ''; }
+
 function viewCat(){
   if(!CATOPEN) return viewCatFolders();
   const row=D.rows.find(r=>r.k===CAT)||D.rows[0]; CAT=row.k;
   const col=CATCOL[CAT]||'var(--nav-500)';
   const mt=MR.map((_,i)=>(D.td[CAT][i]||[]).reduce((s,t)=>s+(Number(t.a)||0),0));
   const god = CATM<0;                       // −1 = cijela godina
-  let rows=[];
-  if(god) (D.td[CAT]||[]).forEach((mo,mi)=>(mo||[]).forEach((t,i)=>rows.push({t:t,i:i,m:mi})));
-  else    rows=(D.td[CAT][CATM]||[]).map((t,i)=>({t:t,i:i,m:CATM}));
-  const uk=rows.slice();
-  if(CATQ.trim()){ const q=norm(CATQ); rows=rows.filter(r=>norm(r.t.o).indexOf(q)>-1); }
-  const tot=uk.reduce((s,r)=>s+(Number(r.t.a)||0),0);
+  const sel=catSel(), uk=sel.sve, rows=sel.flt;
+  /* uz pretragu se zbraja samo ono što je na popisu (npr. jedan kupac) */
+  const tot=sel.q ? sel.totF : sel.tot;
   const isIn = row.s==='prihod';
   const NC = god?8:7;
   /* Premještanje stavke u drugu kategoriju — samo unutar iste strane,
@@ -3821,10 +3836,14 @@ function viewCat(){
     + D.rows.map(r=>'<option value="'+r.k+'"'+(r.k===CAT?' selected':'')+'>'+esc(lijepo(r.l))+'</option>').join('')
     +'</select></div>');
 
-  h.push('<div class="card"><div class="card-h"><div style="flex:1"><div class="card-t" style="color:'+col+'">'+esc(row.l)+' — '+(god?'cijela godina ':MN[CATM]+' ')+YEAR+'</div>'
-    +'<div class="card-sub">'+uk.length+' stavki · ukupno <strong>'+nf2(tot)+' EUR</strong></div></div>'
+  h.push('<div class="card"><div class="card-h cat-h"><div style="flex:1"><div class="card-t" style="color:'+col+'">'+esc(row.l)+' — '+(god?'cijela godina ':MN[CATM]+' ')+YEAR+'</div>'
+    +'<div class="card-sub">'+(sel.q
+        ? '<strong>'+rows.length+'</strong> od '+stN(uk.length)+' · pretraga „'+esc(sel.q)+'“ · ukupno <strong>'+nf2(tot)+' EUR</strong>'
+          +' <span style="color:var(--tx-3)">(cijela kategorija '+nf2(sel.tot)+' EUR)</span>'
+        : stN(uk.length)+' · ukupno <strong>'+nf2(tot)+' EUR</strong>')+'</div></div>'
     +'<button class="btn sm" onclick="addTx()">'+IC.plus+' Nova stavka</button>'
-    +'<button class="btn sm" onclick="exportCatCSV()">'+IC.dl+' CSV</button></div>'
+    +'<button class="btn sm" onclick="exportCatCSV()">'+IC.dl+' CSV</button>'
+    +'<button class="btn sm" onclick="expPdf()" title="'+(sel.q?'PDF samo prikazanih stavki — pretraga „'+esc(sel.q)+'“':'PDF prikazanih stavki')+'">'+IC.doc+' PDF</button></div>'
     +'<div class="card-b" style="padding:13px 16px 0">'
     +'<div class="chips" style="margin-bottom:12px">'
     +'<button class="chip'+(god?' on':'')+'" onclick="setCatM(\'god\')" style="'+(god?'background:'+col+';border-color:'+col:'')+'">Cijela godina'
@@ -3866,7 +3885,8 @@ function viewCat(){
   });
   h.push('</tbody><tfoot><tr class="row-tot">'+(god?'<td></td>':'')+'<td class="l">UKUPNO</td>'
     +'<td class="mono" style="color:'+col+';font-weight:700">'+nf2(tot)+' <span class="eur">EUR</span></td>'
-    +'<td colspan="5"></td></tr></tfoot></table></div></div>');
+    +'<td colspan="5" class="l" style="font-size:11px;color:var(--tx-3)">'
+    +(sel.q ? stN(rows.length)+' · pretraga „'+esc(sel.q)+'“' : '')+'</td></tr></tfoot></table></div></div>');
 
   setView(h.join(''),'Transakcije', catPer()+stdExport());
   const q=document.getElementById('catQ');
@@ -4415,16 +4435,14 @@ function exportCSV(){
   toast('CSV izvezen');
 }
 function exportCatCSV(){
-  const r=D.rows.find(x=>x.k===CAT), god=CATM<0;
-  const R=[[r.l+' — '+(god?'cijela godina ':MN[CATM]+' ')+YEAR],[],
+  const sel=catSel(), r=sel.r, god=sel.god;
+  const R=[[r.l+(sel.q?' — „'+sel.q+'“':'')+' — '+(god?'cijela godina ':MN[CATM]+' ')+YEAR],[],
            (god?['Mjesec']:[]).concat(['Datum','Iznos EUR','Partner / opis','Valuta plaćanja','Plaćeno'])];
-  let uk=0;
-  (D.td[CAT]||[]).forEach((mo,mi)=>{ if(!god && mi!==CATM) return;
-    (mo||[]).forEach(t=>{ uk+=Number(t.a)||0;
-      R.push((god?[MN[mi]]:[]).concat([t.d||'',nCsv(t.a),t.o||'',t.v||'',t.p||''])); }); });
-  R.push((god?['']:[]).concat(['UKUPNO',nCsv(uk)]));
-  dl('DYS_'+CAT+'_'+(god?'godina':MR[CATM])+'_'+YEAR+'.csv', new Blob([csvOut(R)],{type:'text/csv;charset=utf-8'}));
-  toast('CSV izvezen');
+  sel.flt.forEach(x=>{ const t=x.t;
+    R.push((god?[MN[x.m]]:[]).concat([t.d||'',nCsv(t.a),t.o||'',t.v||'',t.p||''])); });
+  R.push((god?['']:[]).concat(['UKUPNO',nCsv(sel.totF)]));
+  dl('DYS_'+CAT+catQSlug(sel.q)+'_'+(god?'godina':MR[CATM])+'_'+YEAR+'.csv', new Blob([csvOut(R)],{type:'text/csv;charset=utf-8'}));
+  toast(sel.q ? 'CSV izvezen — '+stN(sel.flt.length)+' po pretrazi' : 'CSV izvezen');
 }
 async function exportXLSX(){
   try{
@@ -4552,10 +4570,7 @@ function exportPDF(){
     +'<button class="btn" onclick="document.getElementById(\'printWrap\').remove()">Zatvori</button>'
     +'<button class="btn gold" onclick="window.print()">Ispis / spremi kao PDF</button></div>'+html;
   document.body.appendChild(w);
-  const st=document.createElement('style');
-  st.id='printCss';
-  st.textContent='@media print{body>*{display:none!important}#printWrap{display:block!important;position:static!important;padding:0!important;overflow:visible!important}#printWrap .no-print{display:none!important}@page{size:A4 landscape;margin:9mm}}';
-  document.head.appendChild(st);
+  printCss();
   setTimeout(()=>window.print(),350);
 }
 
@@ -5912,23 +5927,27 @@ function viewPack(){
     return {slug:'Upozorenja', naslov:'Upozorenja — '+YEAR, sheets:[{n:'Upozorenja', rows:R}]};
   }
   if(VIEW==='cat'){
-    const r=D.rows.find(x=>x.k===CAT)||D.rows[0];
-    /* izvozi se točno ono razdoblje koje je odabrano u traci */
+    /* izvozi se točno ono što je na ekranu: odabrano razdoblje i, ako je
+       upisana pretraga (npr. kupac), samo stavke koje je prolaze — sa svojim zbrojem */
+    const sel=catSel(), r=sel.r, L=sel.flt;
+    const qn = sel.q ? ' — „'+sel.q+'“' : '';
+    const sazetak = stN(L.length)+' · ukupno '+nf2(sel.totF)+' EUR';
     if(CATM<0){
       const g=[['Mjesec','Datum','Iznos EUR','Partner / broj računa','Valuta plaćanja','Plaćeno']];
-      let uk=0;
-      (D.td[r.k]||[]).forEach((mo,mi)=>(mo||[]).forEach(t=>{ uk+=Number(t.a)||0;
-        g.push([MN[mi], t.d||'', nX(t.a), t.o||'', t.v||'', t.p||'']); }));
-      g.push(['UKUPNO','', nX(uk)]);
+      L.forEach(x=>g.push([MN[x.m], x.t.d||'', nX(x.t.a), x.t.o||'', x.t.v||'', x.t.p||'']));
+      g.push(['UKUPNO','', nX(sel.totF), stN(L.length)]);
       const po=[['Mjesec','Stavki','Ukupno EUR']];
-      (D.td[r.k]||[]).forEach((mo,mi)=>po.push([MN[mi], (mo||[]).length, nX((mo||[]).reduce((s,t)=>s+(Number(t.a)||0),0))]));
-      return {slug:'Transakcije_'+r.k+'_'+YEAR, naslov:r.l+' — cijela godina '+YEAR,
+      MN.forEach((m,mi)=>{ const a=L.filter(x=>x.m===mi);
+        if(sel.q && !a.length) return;                 // uz pretragu samo mjeseci u kojima ima stavki
+        po.push([m, a.length, nX(a.reduce((s,x)=>s+(Number(x.t.a)||0),0))]); });
+      po.push(['UKUPNO', L.length, nX(sel.totF)]);
+      return {slug:'Transakcije_'+r.k+catQSlug(sel.q)+'_'+YEAR, naslov:r.l+qn+' — cijela godina '+YEAR, info:sazetak,
               sheets:[{n:'Cijela godina', rows:g}, {n:'Po mjesecima', rows:po}]};
     }
     const mj=[['Datum','Iznos EUR','Partner / broj računa','Valuta plaćanja','Plaćeno']];
-    (D.td[r.k][CATM]||[]).forEach(t=>mj.push([t.d||'', nX(t.a), t.o||'', t.v||'', t.p||'']));
-    mj.push(['UKUPNO', nX((D.td[r.k][CATM]||[]).reduce((s,t)=>s+(Number(t.a)||0),0))]);
-    return {slug:'Transakcije_'+r.k+'_'+MR[CATM], naslov:r.l+' — '+MN[CATM]+' '+YEAR,
+    L.forEach(x=>mj.push([x.t.d||'', nX(x.t.a), x.t.o||'', x.t.v||'', x.t.p||'']));
+    mj.push(['UKUPNO', nX(sel.totF), stN(L.length)]);
+    return {slug:'Transakcije_'+r.k+catQSlug(sel.q)+'_'+MR[CATM], naslov:r.l+qn+' — '+MN[CATM]+' '+YEAR, info:sazetak,
             sheets:[{n:MN[CATM].slice(0,28), rows:mj}]};
   }
   if(VIEW==='cf'){
@@ -6057,10 +6076,13 @@ function expPdf(){
   const P=viewPack(), S=D.settings;
   const tbl=rows=>{
     if(!rows.length) return '<p>Nema podataka.</p>';
-    const h=['<table class="pt"><thead><tr>'
-      + rows[0].map(c=>'<th>'+esc(String(c==null?'':c))+'</th>').join('')+'</tr></thead><tbody>'];
+    /* naslov stupca stoji na istoj strani kao i vrijednosti pod njim */
+    const brojcan=i=>rows.slice(1).some(r=>typeof r[i]==='number');
+    /* popis s malo stupaca (transakcije, dospijeća) ispisuje se krupnije */
+    const h=['<table class="pt'+(rows[0].length<=7?' pv':'')+'"><thead><tr>'
+      + rows[0].map((c,i)=>'<th'+(i===0||!brojcan(i)?' class="l"':'')+'>'+esc(String(c==null?'':c))+'</th>').join('')+'</tr></thead><tbody>'];
     rows.slice(1).forEach(r=>{
-      const prazan=r.filter(x=>x!=='' && x!=null).length<=1;
+      const prazan=r.filter(x=>x!=='' && x!=null).length<=1 || /^UKUPNO/.test(String(r[0]));
       h.push('<tr'+(prazan?' class="ps"':'')+'>'+ r.map((c,i)=>{
         const n=typeof c==='number';
         const cijeli = n && Math.abs(c)<1000 && Math.round(c)===c;   // dani, broj stavki i sl.
@@ -6079,7 +6101,10 @@ function expPdf(){
    +'#prRoot h2{font-size:11px;margin:15px 0 7px;padding-bottom:4px;border-bottom:1px solid #c8a951;text-transform:uppercase;letter-spacing:.4px}'
    +'#prRoot table.pt{width:100%;border-collapse:collapse;font-size:8px}'
    +'#prRoot .pt th{background:#0f1e35;color:#fff;padding:4px 5px;text-align:right;font-weight:600}'
-   +'#prRoot .pt th:first-child{text-align:left}'
+   +'#prRoot .pt th:first-child,#prRoot .pt th.l{text-align:left}'
+   +'#prRoot .pt tr{break-inside:avoid}'
+   +'#prRoot table.pt.pv{font-size:10px}'
+   +'#prRoot .pi{display:inline-block;margin:0 0 4px;padding:5px 10px;border:1px solid #c8a951;border-radius:6px;font-size:10px;font-weight:700}'
    +'#prRoot .pt td{padding:3px 5px;border-bottom:1px solid #eceff3;text-align:right}'
    +'#prRoot .pt td.l{text-align:left}'
    +'#prRoot .pt tr.ps td{background:#f4f6f9;font-weight:700}'
@@ -6088,7 +6113,9 @@ function expPdf(){
    +'<div class="ph">'+(S.logo?'<img class="pl" src="'+S.logo+'">':'')
    +'<div><h1>'+esc(S.naziv||'DOT YOUR SPOT d.o.o.')+'</h1><div class="pm">'+esc(P.naslov)
    +(S.oib?' · OIB '+esc(S.oib):'')+' · izrađeno '+new Date().toLocaleString('hr-HR')+'</div></div></div>'
-   + P.sheets.map(s=>'<h2>'+esc(s.n)+'</h2>'+tbl(s.rows)).join('')
+   + (P.info?'<div class="pi">'+esc(P.info)+'</div>':'')
+   /* kratka tablica ostaje u komadu sa svojim naslovom */
+   + P.sheets.map(s=>'<div'+(s.rows.length<=22?' class="pk"':'')+'><h2>'+esc(s.n)+'</h2>'+tbl(s.rows)+'</div>').join('')
    +'<div class="pf">'+esc(S.naziv||'')+(S.adresa?' · '+esc(S.adresa):'')+(S.email?' · '+esc(S.email):'')
    +' — interni dokument</div></div>';
 
@@ -6096,18 +6123,43 @@ function expPdf(){
   const w=document.createElement('div');
   w.id='printWrap';
   w.style.cssText='position:fixed;inset:0;background:#fff;z-index:5000;overflow:auto;padding:26px';
+  PRNAZIV='DYS_'+P.slug+'_'+isoToday();
   w.innerHTML='<div class="no-print" style="position:sticky;top:0;background:#fff;padding-bottom:12px;display:flex;gap:8px;justify-content:flex-end;border-bottom:1px solid #dfe4ea;margin-bottom:16px">'
     +'<button class="btn" onclick="document.getElementById(\'printWrap\').remove()">Zatvori</button>'
-    +'<button class="btn gold" onclick="window.print()">Ispis / spremi kao PDF</button></div>'+html;
+    +'<button class="btn gold" onclick="ispisPdf()">Ispis / spremi kao PDF</button></div>'+html;
   document.body.appendChild(w);
-  if(!document.getElementById('printCss')){
-    const st=document.createElement('style');
-    st.id='printCss';
-    st.textContent='@media print{body>*{display:none!important}#printWrap{display:block!important;position:static!important;padding:0!important;overflow:visible!important}#printWrap .no-print{display:none!important}@page{size:A4 landscape;margin:9mm}}';
-    document.head.appendChild(st);
-  }
-  setTimeout(()=>window.print(),350);
+  printCss();
+  setTimeout(ispisPdf,350);
 }
+
+/** Pravila za ispis: na papir ide samo pripremljeni dokument.
+    Ispis je uzak pa se uključi mobilni raspored čije trake imaju
+    „display !important“ — zato je ovdje selektor jači od njihova. */
+function printCss(){
+  let st=document.getElementById('printCss');
+  if(!st){ st=document.createElement('style'); st.id='printCss'; document.head.appendChild(st); }
+  st.textContent='@media print{'
+    +'html body>*:not(#printWrap){display:none!important}'
+    +'html,body{height:auto!important;overflow:visible!important;background:#fff!important}'
+    +'#printWrap{display:block!important;position:static!important;inset:auto!important;padding:0!important;overflow:visible!important}'
+    +'#printWrap .no-print{display:none!important}'
+    +'#printWrap,#printWrap *{-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+    +'#printWrap .pt th,#printWrap .pt td{padding:3px 5px!important}'
+    +'#printWrap .pt.pv th,#printWrap .pt.pv td{padding:4px 7px!important}'
+    +'#printWrap h2{break-after:avoid}#printWrap .pk{break-inside:avoid}'
+    +'@page{size:A4 landscape;margin:9mm}}';
+}
+/** Ispis s nazivom koji preglednik predloži kao ime PDF datoteke */
+let PRNAZIV='', PRSTARI=null;
+function ispisNatrag(){ if(PRSTARI!==null){ document.title=PRSTARI; PRSTARI=null; } }
+function ispisPdf(){
+  if(PRNAZIV && document.getElementById('printWrap')){
+    if(PRSTARI===null) PRSTARI=document.title;
+    document.title=PRNAZIV;
+  }
+  window.print();
+}
+window.addEventListener('afterprint', ispisNatrag);
 
 /** Gumbi za izvoz koji stoje u svakom prikazu */
 function stdExport(){
