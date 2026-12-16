@@ -948,8 +948,8 @@ const SEED={"rows":[{"k":"prihodi_grupe","l":"PRIHODI GRUPE","s":"prihod"},{"k":
 
 /* Oznaka verzije — podiže se pri svakoj objavi, da se na prvi pogled vidi je li
    u pregledniku nova datoteka. Prikazuje se pod nazivom tvrtke i u Postavkama. */
-const VER   = '1.3.1';
-const VERD  = '11.12.2026.';
+const VER   = '1.3.2';
+const VERD  = '16.12.2026.';
 
 const KEY   = 'dysrdg_v1';       // osnovni ključ; ostale godine: KEY_<godina>
 let   DKEY  = KEY;               // ključ aktivne godine
@@ -1507,6 +1507,22 @@ function allRules(){
  * @returns {{cat:string,flag:string,rule:string,conf:string}}
  */
 function classify(desc, dir){
+  const c = classifyOsn(desc, dir);
+  /* Dnevnice idu u kategoriju dnevnica. Korisnikovo pravilo vrijedi samo ako je
+     naučeno baš na dnevnicama i ne vodi u plaće — pravilo naučeno na nazivu banke
+     primatelja („PRIVREDNA BANKA ZAGREB“ → BANKA) ovdje ne smije presuditi. */
+  if(dir==='out' && jeDnevnica(desc)){
+    const r=D.rows.find(x=>x.k===c.cat), uPlace = !r || r.s==='place' || c.flag==='split';
+    const svoje = c.conf==='nauceno' && RE_DNEVNICE.test(norm(c.rule||''));
+    if(!svoje || uPlace){
+      const d=dnevniceRow();
+      return d ? {cat:d.k, flag:'', rule:'DNEVNICE', conf:'visoka'}
+               : {cat:'razno', flag:'chk', rule:'', conf:'niska'};
+    }
+  }
+  return c;
+}
+function classifyOsn(desc, dir){
   const t = norm(desc);
   const rules = allRules();
   let best=null, bestLen=-1;
@@ -2051,18 +2067,35 @@ const RE_PLACE_HARD=/(^|[^A-Z])P ?LAC[AE]([^A-Z]|$)|TEKUCI RACUNI PO SPECIFIKACI
 const RE_PLACE_SOFT=/PREHRAN|PRIJEVOZ|NAGRADA|NAKNADA ZA RAD|NEOPOREZIV|ISPLATA/;
 /* Isplate djelatniku koje NISU plaća (pozajmice, dokapitalizacija, troškovi na ime djelatnika) */
 const RE_PLACE_NOT=/POZAJM|ZAJAM|DOKAPITAL|KREDIT|DIVIDEND|UDJEL|DOZVOL|BORAVAK|NAJAM|PUTNI NALOG|LOKO/;
+/* Dnevnice i putni troškovi isplaćuju se djelatniku, ali NISU plaća: imaju svoj
+   datum i svoj iznos. Banka ih ispisuje kao „DNEVNICE PLAĆA …“, pa ih je riječ
+   PLAĆA prije svrstavala među plaće i njihov datum postajao je datum isplate plaća. */
+const RE_DNEVNICE=/DNEVNIC|PUTNI TROS|PUTNIH TROS|SLUZBEN[A-Z]* PUT/;
+function jeDnevnica(desc){ return RE_DNEVNICE.test(norm(desc||'')); }
+/** „Privredna banka Zagreb d.d. (PBZ) DNEVNICE PLAĆA ZLATKO KOVAČIĆ“ → „DNEVNICE PLAĆA ZLATKO KOVAČIĆ“ */
+function dnevnicaOpis(desc){
+  const o=String(desc||'');
+  if(!jeDnevnica(o)) return o;
+  const m=/DNEVNIC|PUTNI(H)? TRO[ŠS]|SLU[ŽZ]BEN[A-ZČĆŠŽĐ]* PUT/i.exec(o);
+  return (m && m.index>0) ? o.slice(m.index).trim() : o;
+}
+/** Kategorija u kojoj se vode dnevnice (ako postoji) */
+function dnevniceRow(){
+  return ((D&&D.rows)||[]).find(r=>r.s!=='prihod' && r.s!=='place' && RE_DNEVNICE.test(norm(r.l))) || null;
+}
 
 /** Prepoznaje opis s izvoda koji pripada plaćama (i kad stavka nije razvrstana) */
 function payrollDesc(desc){
   const s=String(desc||''); if(!s) return false;
   const n=norm(s);
-  if(RE_PLACE_NOT.test(n)) return false;
+  if(RE_PLACE_NOT.test(n) || RE_DNEVNICE.test(n)) return false;
   if(RE_PLACE_HARD.test(n)) return true;
   return RE_PLACE_SOFT.test(n) && !!empMatch(s);
 }
 
 /** Je li stavka isplata plaće — zastavica, kategorija plaća ili ime djelatnika u opisu */
 function isPayroll(it){
+  if(jeDnevnica(it.desc||it.o||'')) return false;
   if(it.flag==='split') return true;
   const r=D.rows.find(x=>x.k===it.cat);
   if(r && r.s==='place') return true;
@@ -3070,11 +3103,22 @@ function commitImport(){
   const sel=IMP.items.filter(i=>i.use && (i.mode==='close' ? !!i.match
     : i.mode==='closeN' ? !!i.multi : i.mode==='place' ? true : i.cat!=='__skip'));
   if(!sel.length) return toast('Nema označenih stavki',1);
-  let nIn=0,nOut=0,learned=0,zatvoreno=0;
+  let nIn=0,nOut=0,learned=0,zatvoreno=0,nPlace=0;
   const place={};
+  /* Datum isplate plaća određuje glavna isplata. Ako je za taj mjesec datum već
+     upisan, a ovaj izvod nosi samo manji iznos (naknadna isplata, božićnica,
+     prijevoz), datum ostaje kakav jest. */
+  const plZbroj={}, plOstaje={};
+  sel.forEach(it=>{ if(it.mode==='place') plZbroj[it.pm]=(plZbroj[it.pm]||0)+(Number(it.amt)||0); });
+  Object.keys(plZbroj).forEach(m=>{
+    const post=(D.settings.placeDates||{})[m], bruto=placeAmt(+m);
+    if(post && pd(post) && bruto>0 && plZbroj[m] < bruto*0.3) plOstaje[m]=post;
+  });
   sel.forEach(it=>{
     /* Isplata plaća — bruto iznos je već u RDG-u, upisuje se samo datum isplate */
     if(it.mode==='place'){
+      nPlace++;
+      if(plOstaje[it.pm]) return;
       D.settings.placeDates=D.settings.placeDates||{};
       D.settings.placeDates[it.pm]=fmtDY(it.dt);
       place[it.pm]=fmtDY(it.dt);
@@ -3103,7 +3147,7 @@ function commitImport(){
     if(!D.td[it.cat]) D.td[it.cat]=[[],[],[],[],[],[],[],[],[],[],[],[]];
     while(D.td[it.cat].length<12) D.td[it.cat].push([]);
     D.td[it.cat][mi].push({
-      d: fmtD(it.dt), a: Math.round(it.amt*100)/100, o: it.desc,
+      d: fmtD(it.dt), a: Math.round(it.amt*100)/100, o: dnevnicaOpis(it.desc),
       v: fmtD(it.dt), p: fmtD(it.dt), src:'izvod'
     });
     if(it.dir==='in') nIn+=it.amt; else nOut+=it.amt;
@@ -3116,10 +3160,11 @@ function commitImport(){
   D.imports.push({t:new Date().toLocaleString('hr-HR'), f:IMP.src, n:sel.length, in:nIn, out:nOut, z:zatvoreno});
   save(true);
   closeReview();
-  const pk=Object.keys(place);
-  toast('Proknjiženo '+(sel.length-zatvoreno-pk.length)+' stavki'
+  const pk=Object.keys(place), po=Object.keys(plOstaje);
+  toast('Proknjiženo '+(sel.length-zatvoreno-nPlace)+' stavki'
     +(zatvoreno?' · zatvoreno '+zatvoreno+' računa (upisan datum plaćanja)':'')
     +(pk.length?' · datum isplate plaća za '+pk.map(m=>MN[m]).join(', ')+': '+place[pk[0]]:'')
+    +(po.length?' · datum isplate plaća za '+po.map(m=>MN[m]).join(', ')+' ostaje '+plOstaje[po[0]]:'')
     +(learned?' · zapamćeno '+learned+' novih pravila':''));
   go('dash');
 }
@@ -5180,7 +5225,11 @@ const CFRULES_DEF = [
   ['NOVCANE KAZNE','opex_other'], ['PREKRSAJ','opex_other'],
   ['DRZAVNI PRORACUN','vat'],
 ];
-function cfMap(){ return Object.assign({}, CFMAP_DEF, D.settings.cfmap||{}); }
+function cfMap(){
+  const d=dnevniceRow(), osn=Object.assign({}, CFMAP_DEF);
+  if(d) osn[d.k]='opex_emp';                       // polazno; korisnik može promijeniti
+  return Object.assign(osn, D.settings.cfmap||{});
+}
 function cfRules(){
   const u=(D.settings.cfrules||[]).map(r=>({p:norm(r.p), l:r.l, u:1, id:r.id}));
   return u.concat(CFRULES_DEF.map(r=>({p:norm(r[0]), l:r[1], u:0})));
@@ -5198,6 +5247,11 @@ function cfLineOf(cat, desc, isIn){
     const sc=r.p.length+(r.u?1000:0);
     if(sc>len){ len=sc; best=r; }
   }
+  const dnev = !isIn && RE_DNEVNICE.test(t);
+  /* kod dnevnica korisnikovo pravilo vrijedi samo ako se odnosi baš na dnevnice */
+  if(best && best.u && !isIn && (!dnev || RE_DNEVNICE.test(best.p))) return best.l;
+  /* dnevnice i putni troškovi → OPEX - Employees, na svoj datum */
+  if(dnev) return 'opex_emp';
   if(best && !isIn) return best.l;
   const m=cfMap();
   return m[cat] || (isIn?'in_other':'opex_other');
@@ -7549,6 +7603,23 @@ async function cloudSync(){
 
   CLOUD.zadnje=new Date();
   cloudStatus('✓ usklađeno s oblakom');
+  ispravakPlace1112();
+}
+
+/* Uvoz izvoda od 15.12.2026. svrstao je dnevnice među plaće i datum isplate plaće
+   za studeni pomaknuo s 08.12. na 15.12. Ispravlja se jednom, i to tek kad je knjiga
+   usklađena s oblakom, da drugi uređaj ne dobije sukob verzija. Vrijedi samo ako je
+   u polju i dalje točno pogrešan datum; ručno upisana vrijednost se ne dira. */
+function ispravakPlace1112(){
+  try{
+    if(YEAR!==2026 || !D || !D.settings) return;
+    const P=D.settings.placeDates;
+    if(D.settings.fixPl1112 || !P || P['10']!=='15.12.2026.') return;
+    P['10']='08.12.2026.'; D.settings.fixPl1112=1;
+    save(true);
+    if(typeof reRender==='function') reRender(); else render();
+    toast('Datum isplate plaće za studeni vraćen na 08.12.2026. — dnevnice ostaju na 15.12.');
+  }catch(e){ console.warn('ispravakPlace1112',e); }
 }
 
 function cloudUzmi(red){
@@ -7567,6 +7638,7 @@ function cloudUzmi(red){
   CLOUD.zadnje=new Date();
   if(typeof reRender==='function') reRender(); else render();
   cloudStatus('✓ preuzeto iz oblaka');
+  ispravakPlace1112();
 }
 
 /* ── sukob dviju verzija ──────────────────────────────────────────────────── */
